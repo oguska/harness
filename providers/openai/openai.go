@@ -315,6 +315,13 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 					InputTokens:  resp.Usage.PromptTokens,
 					OutputTokens: resp.Usage.CompletionTokens,
 				}
+				// OpenAI-compatible servers (vLLM, llama.cpp, ...) report
+				// server-side prefix-cache hits via
+				// prompt_tokens_details.cached_tokens. Surface them as cache
+				// reads so downstream pricing/analytics see them.
+				if resp.Usage.PromptTokensDetails != nil && resp.Usage.PromptTokensDetails.CachedTokens > 0 {
+					lastUsage.CacheReadInputTokens = resp.Usage.PromptTokensDetails.CachedTokens
+				}
 			}
 
 			for _, choice := range resp.Choices {
