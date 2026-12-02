@@ -291,8 +291,8 @@ streamLoop:
 	// batching deliberately stays in Run (see the doc comment). dispatchTool
 	// appends the tool_call and tool_result entries to the session.
 	for _, tc := range toolCalls {
-		result, aborted := r.dispatchTool(ctx, tc, nil)
-		emit(AgentEvent{Type: EventToolResult, ToolCall: &tc, Result: &result})
+		result, aborted, duration := r.dispatchTool(ctx, tc, nil)
+		emit(AgentEvent{Type: EventToolResult, ToolCall: &tc, Result: &result, ToolDuration: duration})
 		if aborted {
 			return r.turnSlice(startLen, true, "aborted", ledger.Total(), context.Cause(ctx)), nil
 		}

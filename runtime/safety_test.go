@@ -38,11 +38,12 @@ func TestDispatchToolRecoversExecutePanicAndPreservesPairing(t *testing.T) {
 	reg.Register(&panickingTool{})
 	rt := &Runtime{Tools: reg, Session: session.NewSession("agent", "key")}
 
-	result, aborted := rt.dispatchTool(context.Background(), llm.ToolCall{
+	result, aborted, duration := rt.dispatchTool(context.Background(), llm.ToolCall{
 		ID: "call-1", Name: "panic_tool", Input: json.RawMessage(`{}`),
 	}, nil)
 
 	assert.False(t, aborted)
+	assert.NotNil(t, duration)
 	assert.Contains(t, result.Error, "tool panic_tool panicked: boom")
 	entries := rt.Session.Entries()
 	require.Len(t, entries, 2)
@@ -58,11 +59,12 @@ func TestDispatchToolFailsClosedWhenPermissionPanics(t *testing.T) {
 		Permission: panickingPermission{},
 	}
 
-	result, aborted := rt.dispatchTool(context.Background(), llm.ToolCall{
+	result, aborted, duration := rt.dispatchTool(context.Background(), llm.ToolCall{
 		ID: "call-1", Name: "safe", Input: json.RawMessage(`{}`),
 	}, nil)
 
 	assert.False(t, aborted)
+	assert.Nil(t, duration)
 	assert.Contains(t, result.Error, "permission checker panicked")
 	assert.NotContains(t, result.Output, "must not execute")
 	require.Len(t, rt.Session.Entries(), 2)

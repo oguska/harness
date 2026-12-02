@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/sausheong/harness/llm"
 	"github.com/sausheong/harness/tool"
@@ -98,8 +99,8 @@ func (r *Runtime) runBatch(
 	// Single-call batch (safe or unsafe): direct synchronous dispatch.
 	if len(b.calls) == 1 {
 		tc := b.calls[0]
-		result, abortedOne := r.dispatchTool(ctx, tc, kgThread)
-		r.emitToolResult(tr, turn, tc, result, abortedOne)
+		result, abortedOne, duration := r.dispatchTool(ctx, tc, kgThread)
+		r.emitToolResult(tr, turn, tc, result, abortedOne, duration)
 		return abortedOne
 	}
 
@@ -117,8 +118,8 @@ func (r *Runtime) runBatch(
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			result, abortedOne := r.dispatchTool(ctx, tc, kgThread)
-			r.emitToolResult(tr, turn, tc, result, abortedOne)
+			result, abortedOne, duration := r.dispatchTool(ctx, tc, kgThread)
+			r.emitToolResult(tr, turn, tc, result, abortedOne, duration)
 			if abortedOne {
 				anyAborted.Store(true)
 			}
@@ -132,7 +133,7 @@ func (r *Runtime) runBatch(
 // Centralised so the parallel runBatch and the single-call path produce the
 // same event/log shape. Routes through r.emit so subagent runtimes forward
 // the event to their parent's channel as well.
-func (r *Runtime) emitToolResult(tr *Trace, turn int, tc llm.ToolCall, result tool.ToolResult, aborted bool) {
+func (r *Runtime) emitToolResult(tr *Trace, turn int, tc llm.ToolCall, result tool.ToolResult, aborted bool, duration *time.Duration) {
 	tr.Mark("tool.exec",
 		"turn", turn,
 		"tool", tc.Name,
@@ -151,8 +152,9 @@ func (r *Runtime) emitToolResult(tr *Trace, turn int, tc llm.ToolCall, result to
 	}
 
 	r.emit(AgentEvent{
-		Type:     EventToolResult,
-		ToolCall: &tc,
-		Result:   &result,
+		Type:         EventToolResult,
+		ToolCall:     &tc,
+		Result:       &result,
+		ToolDuration: duration,
 	})
 }

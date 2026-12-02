@@ -85,9 +85,10 @@ func TestDispatchTool_CleanResult(t *testing.T) {
 	}
 	r := newDispatchRuntime(exec, nil)
 
-	result, aborted := r.dispatchTool(context.Background(), sampleToolCall(), nil)
+	result, aborted, duration := r.dispatchTool(context.Background(), sampleToolCall(), nil)
 
 	require.False(t, aborted)
+	require.NotNil(t, duration)
 	require.Equal(t, "hello", result.Output)
 	require.Empty(t, result.Error)
 	require.True(t, exec.called)
@@ -106,9 +107,10 @@ func TestDispatchTool_ToolReturnsError(t *testing.T) {
 	}
 	r := newDispatchRuntime(exec, nil)
 
-	result, aborted := r.dispatchTool(context.Background(), sampleToolCall(), nil)
+	result, aborted, duration := r.dispatchTool(context.Background(), sampleToolCall(), nil)
 
 	require.False(t, aborted)
+	require.NotNil(t, duration)
 	require.Equal(t, "file not found", result.Error)
 
 	entries := lastEntries(r.Session, 2)
@@ -124,9 +126,10 @@ func TestDispatchTool_ExecuteReturnsGoError(t *testing.T) {
 	}
 	r := newDispatchRuntime(exec, nil)
 
-	result, aborted := r.dispatchTool(context.Background(), sampleToolCall(), nil)
+	result, aborted, duration := r.dispatchTool(context.Background(), sampleToolCall(), nil)
 
 	require.False(t, aborted)
+	require.NotNil(t, duration)
 	require.Contains(t, result.Error, "transport failure")
 
 	entries := lastEntries(r.Session, 2)
@@ -145,9 +148,10 @@ func TestDispatchTool_PermissionDenied(t *testing.T) {
 	}}
 	r := newDispatchRuntime(exec, perm)
 
-	result, aborted := r.dispatchTool(context.Background(), sampleToolCall(), nil)
+	result, aborted, duration := r.dispatchTool(context.Background(), sampleToolCall(), nil)
 
 	require.False(t, aborted)
+	require.Nil(t, duration)
 	require.False(t, exec.called, "Execute must not run when denied")
 	require.Equal(t, "policy denies bash", result.Error)
 
@@ -167,9 +171,10 @@ func TestDispatchTool_CancelledBeforeExecute(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // already cancelled
 
-	result, aborted := r.dispatchTool(ctx, sampleToolCall(), nil)
+	result, aborted, duration := r.dispatchTool(ctx, sampleToolCall(), nil)
 
 	require.True(t, aborted)
+	require.Nil(t, duration)
 	require.False(t, exec.called, "Execute must not run when ctx is already cancelled")
 	require.Equal(t, "aborted by user", result.Error)
 
@@ -193,9 +198,10 @@ func TestDispatchTool_CancelledAfterExecute(t *testing.T) {
 	}
 	r := newDispatchRuntime(exec, nil)
 
-	result, aborted := r.dispatchTool(ctx, sampleToolCall(), nil)
+	result, aborted, duration := r.dispatchTool(ctx, sampleToolCall(), nil)
 
 	require.True(t, aborted)
+	require.NotNil(t, duration)
 	require.True(t, exec.called)
 	require.Equal(t, "aborted by user", result.Error)
 	require.Empty(t, result.Output)
@@ -220,9 +226,10 @@ func TestDispatchTool_ExecutorReturnsCtxErrIsRecordedAsAborted(t *testing.T) {
 	}
 	r := newDispatchRuntime(exec, nil)
 
-	result, aborted := r.dispatchTool(ctx, sampleToolCall(), nil)
+	result, aborted, duration := r.dispatchTool(ctx, sampleToolCall(), nil)
 
 	require.True(t, aborted, "must report aborted when ctx is cancelled, even if executor surfaced ctx.Err()")
+	require.NotNil(t, duration)
 	require.True(t, exec.called)
 	require.Equal(t, "aborted by user", result.Error, "result must carry the abort reason, not the executor's error")
 
@@ -243,7 +250,7 @@ func TestDispatchTool_CortexThreadAtomicWithSession(t *testing.T) {
 	r := newDispatchRuntime(exec, nil)
 
 	thread := []Message{}
-	_, aborted := r.dispatchTool(context.Background(), sampleToolCall(), &thread)
+	_, aborted, _ := r.dispatchTool(context.Background(), sampleToolCall(), &thread)
 
 	require.False(t, aborted)
 	require.Len(t, thread, 2, "cortex thread must receive one assistant message + one user message")
