@@ -50,6 +50,9 @@ type AgentEvent struct {
 	Text       string
 	ToolCall   *llm.ToolCall
 	Result     *tool.ToolResult
+	// ToolDuration measures only execution of the tool for EventToolResult.
+	// It is nil when execution did not start, including permission denial.
+	ToolDuration *time.Duration
 	Error      error
 	Compaction *compaction.Result // populated for EventCompaction* events
 	Usage      *llm.Usage         // reported-only cumulative consumption on EventRequestUsage/EventDone; see USAGE.md for unknown attempts and compaction
@@ -745,8 +748,8 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 						kickoffs[tc.ID] = ch
 						tcCopy := tc
 						go func() {
-							result, aborted := r.executeToolKickoff(ctx, tcCopy)
-							r.emitToolResult(tr, turn, tcCopy, result, aborted)
+							result, aborted, duration := r.executeToolKickoff(ctx, tcCopy)
+							r.emitToolResult(tr, turn, tcCopy, result, aborted, duration)
 							ch <- kickoffResult{tc: tcCopy, result: result, aborted: aborted}
 						}()
 
@@ -1095,7 +1098,7 @@ func (r *Runtime) dispatchTool(
 	ctx context.Context,
 	tc llm.ToolCall,
 	kgThread *[]Message,
-) (result tool.ToolResult, aborted bool) {
+) (result tool.ToolResult, aborted bool, duration *time.Duration) {
 	r.Session.Append(session.ToolCallEntry(tc.ID, tc.Name, tc.Input))
 	if kgThread != nil {
 		r.kgMu.Lock()
@@ -1115,14 +1118,14 @@ func (r *Runtime) dispatchTool(
 			if after := r.AgentLoop.Hooks.AfterToolUse; after != nil {
 				callAfterToolHook(ctx, after, tc.Name, tc.Input, res)
 			}
-			return res, false
+			return res, false, nil
 		}
 		if !d.Allow {
 			res := r.appendDenialResult(tc.ID, d.Reason, kgThread)
 			if after := r.AgentLoop.Hooks.AfterToolUse; after != nil {
 				callAfterToolHook(ctx, after, tc.Name, tc.Input, res)
 			}
-			return res, false
+			return res, false, nil
 		}
 	}
 
@@ -1132,21 +1135,24 @@ func (r *Runtime) dispatchTool(
 			if after := r.AgentLoop.Hooks.AfterToolUse; after != nil {
 				callAfterToolHook(ctx, after, tc.Name, tc.Input, res)
 			}
-			return res, false
+			return res, false, nil
 		}
 	}
 
 	if ctx.Err() != nil {
-		return r.appendAbortedResult(ctx, tc.ID, kgThread), true
+		return r.appendAbortedResult(ctx, tc.ID, kgThread), true, nil
 	}
 
+	start := time.Now()
 	result, err := callToolExecute(ctx, r.Tools, tc.Name, tc.Input)
+	elapsed := time.Since(start)
+	duration = &elapsed
 	if err != nil {
 		result = tool.ToolResult{Error: err.Error()}
 	}
 
 	if ctx.Err() != nil {
-		return r.appendAbortedResult(ctx, tc.ID, kgThread), true
+		return r.appendAbortedResult(ctx, tc.ID, kgThread), true, duration
 	}
 
 	imgData := convertToolResultImages(result.Images)
@@ -1169,13 +1175,13 @@ func (r *Runtime) dispatchTool(
 		callAfterToolHook(ctx, hook, tc.Name, tc.Input, result)
 	}
 
-	return result, false
+	return result, false, duration
 }
 
 // executeToolKickoff runs the tool's permission gate, ctx checks, and
 // Execute call WITHOUT touching session or KG thread. Used by the
 // streaming kickoff goroutines.
-func (r *Runtime) executeToolKickoff(ctx context.Context, tc llm.ToolCall) (result tool.ToolResult, aborted bool) {
+func (r *Runtime) executeToolKickoff(ctx context.Context, tc llm.ToolCall) (result tool.ToolResult, aborted bool, duration *time.Duration) {
 	if hook := r.AgentLoop.Hooks.BeforeToolUse; hook != nil {
 		d, err := callBeforeToolHook(ctx, hook, tc.Name, tc.Input)
 		if err != nil {
@@ -1183,14 +1189,14 @@ func (r *Runtime) executeToolKickoff(ctx context.Context, tc llm.ToolCall) (resu
 			if after := r.AgentLoop.Hooks.AfterToolUse; after != nil {
 				callAfterToolHook(ctx, after, tc.Name, tc.Input, res)
 			}
-			return res, false
+			return res, false, nil
 		}
 		if !d.Allow {
 			res := tool.ToolResult{Error: d.Reason}
 			if after := r.AgentLoop.Hooks.AfterToolUse; after != nil {
 				callAfterToolHook(ctx, after, tc.Name, tc.Input, res)
 			}
-			return res, false
+			return res, false, nil
 		}
 	}
 	if r.Permission != nil {
@@ -1199,18 +1205,21 @@ func (r *Runtime) executeToolKickoff(ctx context.Context, tc llm.ToolCall) (resu
 			if after := r.AgentLoop.Hooks.AfterToolUse; after != nil {
 				callAfterToolHook(ctx, after, tc.Name, tc.Input, res)
 			}
-			return res, false
+			return res, false, nil
 		}
 	}
 	if ctx.Err() != nil {
-		return tool.ToolResult{Error: toolAbortReason(ctx)}, true
+		return tool.ToolResult{Error: toolAbortReason(ctx)}, true, nil
 	}
+	start := time.Now()
 	result, err := callToolExecute(ctx, r.Tools, tc.Name, tc.Input)
+	elapsed := time.Since(start)
+	duration = &elapsed
 	if err != nil {
 		result = tool.ToolResult{Error: err.Error()}
 	}
 	if ctx.Err() != nil {
-		return tool.ToolResult{Error: toolAbortReason(ctx)}, true
+		return tool.ToolResult{Error: toolAbortReason(ctx)}, true, duration
 	}
 	if result.Error == "" && isFileTool(tc.Name) {
 		r.recordFileTouch(extractPathFromInput(tc.Input))
@@ -1218,7 +1227,7 @@ func (r *Runtime) executeToolKickoff(ctx context.Context, tc llm.ToolCall) (resu
 	if hook := r.AgentLoop.Hooks.AfterToolUse; hook != nil {
 		callAfterToolHook(ctx, hook, tc.Name, tc.Input, result)
 	}
-	return result, false
+	return result, false, duration
 }
 
 // appendDenialResult writes the tool-result entry for a denied tool call.

@@ -495,6 +495,7 @@ func TestRuntimeRunWithToolCalls(t *testing.T) {
 		case EventToolResult:
 			gotToolResult = true
 			assert.Equal(t, "read_file", e.ToolCall.Name)
+			assert.NotNil(t, e.ToolDuration)
 		case EventDone:
 			gotDone = true
 		case EventError:
@@ -1124,6 +1125,8 @@ func TestRun_DenyPolicyShortCircuitsExecution(t *testing.T) {
 		if ev.Type == EventToolResult {
 			resultEvents++
 			lastResult = ev.Result
+			assert.Equal(t, "tc_0", ev.ToolCall.ID)
+			assert.Nil(t, ev.ToolDuration)
 		}
 	}
 

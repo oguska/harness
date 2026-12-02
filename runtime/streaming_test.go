@@ -264,6 +264,9 @@ func TestRun_StreamingKickoffOverlapsWithLLMStream(t *testing.T) {
 		switch ev.Type {
 		case EventToolResult:
 			sawToolResult = true
+			require.Equal(t, tcID, ev.ToolCall.ID)
+			require.NotNil(t, ev.ToolDuration)
+			require.GreaterOrEqual(t, *ev.ToolDuration, 50*time.Millisecond)
 		case EventDone, EventAborted:
 			streamEnd = time.Now()
 		}

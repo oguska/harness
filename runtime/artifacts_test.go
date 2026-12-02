@@ -28,7 +28,7 @@ func TestDispatchedArtifactReferenceSurvivesReopen(t *testing.T) {
 	registry := tool.NewRegistry()
 	registry.Register(&bash.BashTool{WorkDir: t.TempDir(), OutputStore: outputStore})
 	rt := &Runtime{Session: sess, Tools: registry, AgentID: "agent"}
-	result, aborted := rt.dispatchTool(context.Background(), llm.ToolCall{ID: "capture", Name: "bash", Input: json.RawMessage(`{"command":"head -c 70000 /dev/zero"}`)}, nil)
+	result, aborted, _ := rt.dispatchTool(context.Background(), llm.ToolCall{ID: "capture", Name: "bash", Input: json.RawMessage(`{"command":"head -c 70000 /dev/zero"}`)}, nil)
 	if aborted || result.Error != "" {
 		t.Fatal(aborted, result.Error)
 	}
