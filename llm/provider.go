@@ -53,6 +53,11 @@ type Message struct {
 	// CacheControl requests a cache breakpoint on the final cacheable block of
 	// this logical message. Nil means no explicit breakpoint.
 	CacheControl *CacheControl `json:"cache_control,omitempty"`
+	// SourceEntryIDs identifies the session entries assembled into this
+	// message. It is runtime metadata and must never be sent to a provider.
+	SourceEntryIDs []string `json:"-"`
+	// Synthetic marks a tool result inserted for an interrupted call.
+	Synthetic bool `json:"-"`
 }
 
 // ToolCall represents a tool invocation requested by the LLM.
