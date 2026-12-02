@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,6 +168,25 @@ func TestAssembleMessagesToolCallAndResult(t *testing.T) {
 	assert.Equal(t, "user", msgs[2].Role)
 	assert.Equal(t, "tc_1", msgs[2].ToolCallID)
 	assert.Equal(t, "hi\n", msgs[2].Content)
+}
+
+func TestAssembleMessagesProvenance(t *testing.T) {
+	history := []session.SessionEntry{
+		session.AssistantMessageEntry("working"),
+		session.ToolCallEntry("one", "bash", json.RawMessage(`{}`)),
+		session.ToolCallEntry("two", "bash", json.RawMessage(`{}`)),
+		session.ToolResultEntry("one", "done", "", nil),
+	}
+	for i := range history {
+		history[i].ID = fmt.Sprintf("entry-%d", i)
+	}
+	msgs := assembleMessages(history)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, []string{"entry-0", "entry-1", "entry-2"}, msgs[0].SourceEntryIDs)
+	assert.True(t, msgs[1].Synthetic)
+	assert.Empty(t, msgs[1].SourceEntryIDs)
+	assert.Equal(t, []string{"entry-3"}, msgs[2].SourceEntryIDs)
+	assert.False(t, msgs[2].Synthetic)
 }
 
 func TestAssembleMessagesMeta(t *testing.T) {
@@ -651,8 +671,8 @@ type noopExecutor struct{}
 func (noopExecutor) Execute(ctx context.Context, name string, input json.RawMessage) (tool.ToolResult, error) {
 	return tool.ToolResult{}, errors.New("no tools")
 }
-func (noopExecutor) Names() []string                    { return nil }
-func (noopExecutor) ToolDefs() []llm.ToolDef            { return nil }
+func (noopExecutor) Names() []string                   { return nil }
+func (noopExecutor) ToolDefs() []llm.ToolDef           { return nil }
 func (noopExecutor) Get(name string) (tool.Tool, bool) { return nil, false }
 
 func TestRuntimeReactiveCompactionRetriesOnce(t *testing.T) {
@@ -818,7 +838,6 @@ func (f *cannedSummarizer) ChatStream(ctx context.Context, req llm.ChatRequest) 
 	return ch, nil
 }
 
-
 // TestRun_AbortMidDispatchProducesPairedSession verifies that when ctx is
 // cancelled while iterating over a multi-tool batch, the loop breaks at the
 // first abort and the session ends with consistent tool_use/tool_result
@@ -974,8 +993,8 @@ func (e *cancelOnNthExecutor) Execute(_ context.Context, _ string, _ json.RawMes
 	}
 	return tool.ToolResult{Output: "ok"}, nil
 }
-func (e *cancelOnNthExecutor) ToolDefs() []llm.ToolDef       { return []llm.ToolDef{{Name: "noop"}} }
-func (e *cancelOnNthExecutor) Names() []string               { return []string{"noop"} }
+func (e *cancelOnNthExecutor) ToolDefs() []llm.ToolDef      { return []llm.ToolDef{{Name: "noop"}} }
+func (e *cancelOnNthExecutor) Names() []string              { return []string{"noop"} }
 func (e *cancelOnNthExecutor) Get(string) (tool.Tool, bool) { return nil, false }
 
 // TestRun_ResumeAfterAbortIsValidAPIRequest persists a session aborted mid-
@@ -1144,9 +1163,9 @@ func (e *recordingExecutor) Execute(_ context.Context, _ string, _ json.RawMessa
 	*e.called = true
 	return tool.ToolResult{Output: "should not appear"}, nil
 }
-func (e *recordingExecutor) ToolDefs() []llm.ToolDef        { return e.toolDefs }
-func (e *recordingExecutor) Names() []string                { return []string{"noop"} }
-func (e *recordingExecutor) Get(string) (tool.Tool, bool)  { return nil, false }
+func (e *recordingExecutor) ToolDefs() []llm.ToolDef      { return e.toolDefs }
+func (e *recordingExecutor) Names() []string              { return []string{"noop"} }
+func (e *recordingExecutor) Get(string) (tool.Tool, bool) { return nil, false }
 
 // TestRun_ParallelReadsExecuteConcurrently verifies that consecutive safe
 // tools dispatch in parallel — observed concurrency must reach >= 2 for a

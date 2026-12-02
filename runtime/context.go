@@ -193,8 +193,9 @@ func assembleMessages(history []session.SessionEntry) []llm.Message {
 				"Resume directly — do not acknowledge the summary, do not recap what was happening, " +
 				"do not preface with \"I'll continue\" or similar. Pick up the last task as if the break never happened."
 			msgs = append(msgs, llm.Message{
-				Role:    "user",
-				Content: content,
+				Role:           "user",
+				SourceEntryIDs: []string{entry.ID},
+				Content:        content,
 			})
 
 		case session.EntryTypeMeta:
@@ -204,8 +205,9 @@ func assembleMessages(history []session.SessionEntry) []llm.Message {
 				continue
 			}
 			msgs = append(msgs, llm.Message{
-				Role:    "user",
-				Content: "[Session Summary]\n" + md.Text,
+				Role:           "user",
+				SourceEntryIDs: []string{entry.ID},
+				Content:        "[Session Summary]\n" + md.Text,
 			})
 
 		case session.EntryTypeMessage:
@@ -214,8 +216,9 @@ func assembleMessages(history []session.SessionEntry) []llm.Message {
 				continue
 			}
 			msg := llm.Message{
-				Role:    entry.Role,
-				Content: md.Text,
+				Role:           entry.Role,
+				Content:        md.Text,
+				SourceEntryIDs: []string{entry.ID},
 			}
 			// Restore thinking blocks for assistant messages (must be echoed back).
 			if entry.Role == "assistant" {
@@ -267,6 +270,7 @@ func assembleMessages(history []session.SessionEntry) []llm.Message {
 			if len(msgs) == 0 || msgs[len(msgs)-1].Role != "assistant" {
 				msgs = append(msgs, llm.Message{Role: "assistant"})
 			}
+			msgs[len(msgs)-1].SourceEntryIDs = append(msgs[len(msgs)-1].SourceEntryIDs, entry.ID)
 			msgs[len(msgs)-1].ToolCalls = append(msgs[len(msgs)-1].ToolCalls, llm.ToolCall{
 				ID:    td.ID,
 				Name:  td.Tool,
@@ -295,10 +299,11 @@ func assembleMessages(history []session.SessionEntry) []llm.Message {
 				content = "(no output)"
 			}
 			msg := llm.Message{
-				Role:       "user",
-				Content:    content,
-				ToolCallID: tr.ToolCallID,
-				IsError:    tr.IsError,
+				Role:           "user",
+				Content:        content,
+				ToolCallID:     tr.ToolCallID,
+				IsError:        tr.IsError,
+				SourceEntryIDs: []string{entry.ID},
 			}
 			// Convert session images to LLM image content
 			for _, img := range tr.Images {
@@ -363,6 +368,7 @@ func injectMissingToolResults(msgs []llm.Message) []llm.Message {
 					Content:    "(tool execution was interrupted)",
 					ToolCallID: tc.ID,
 					IsError:    true,
+					Synthetic:  true,
 				})
 			}
 		}
@@ -506,7 +512,6 @@ func pruneToolResults(msgs []llm.Message, maxLen int, cfg spillConfig, spilled m
 			head, truncationMarker, len(head), originalLen)
 	}
 }
-
 
 // FormatDateLine returns the canonical date line injected into the
 // dynamic system suffix every Run. Single-line, deterministic format.
