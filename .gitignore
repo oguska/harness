@@ -2,6 +2,7 @@
 *.md
 !/README.md
 !/developer.md
+!/AGENTS.md
 !/examples/*/kb/
 !/examples/*/kb/*.md
 /docs/
