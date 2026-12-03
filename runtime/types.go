@@ -83,6 +83,10 @@ type LoopConfig struct {
 	// engineering-style agents (reading source files, running tests) is
 	// 16000-25000.
 	MaxToolResultLen int
+	// CompletionReview may return an instruction to continue after a valid
+	// answer, or an empty string to accept it. It is called at most once per
+	// run, only when another turn is available.
+	CompletionReview func(context.Context, string) string
 	// Hooks are optional callbacks the runtime fires at well-known
 	// points in the loop. Zero value (all nil fields) disables every
 	// hook with no overhead.

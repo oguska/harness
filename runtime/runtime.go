@@ -517,6 +517,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 				"reason", d.Reason)
 		}
 
+		reviewedCompletion := false
 		for turn := 0; turn < maxTurns; turn++ {
 			if err := r.Session.PersistenceError(); err != nil {
 				stopReason = "error"
@@ -948,6 +949,24 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 				}
 				if len(kickoffs) > 0 {
 					drainKickoffs(kickoffs)
+				}
+				if !refused && !reviewedCompletion && turn+1 < maxTurns && r.AgentLoop.CompletionReview != nil {
+					reviewedCompletion = true
+					instruction := r.AgentLoop.CompletionReview(ctx, textContent.String())
+					if ctx.Err() != nil {
+						stopReason = "aborted"
+						r.emit(abortedEvent(ctx))
+						return
+					}
+					if instruction != "" {
+						r.Session.Append(session.UserMessageEntry("[Runtime completion review]\n" + instruction))
+						if err := r.Session.Flush(); err != nil {
+							stopReason = "error"
+							r.emit(AgentEvent{Type: EventError, Error: err})
+							return
+						}
+						continue
+					}
 				}
 				tr.Mark("agent.done", "turn", turn, "reason", "no_tool_calls")
 				if err := r.Session.Flush(); err != nil {

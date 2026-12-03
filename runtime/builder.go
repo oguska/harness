@@ -271,6 +271,9 @@ func mergeLoopConfig(base, override LoopConfig) LoopConfig {
 	if override.MaxToolResultLen > 0 {
 		out.MaxToolResultLen = override.MaxToolResultLen
 	}
+	if override.CompletionReview != nil {
+		out.CompletionReview = override.CompletionReview
+	}
 	if override.Hooks.OnRunStart != nil {
 		out.Hooks.OnRunStart = override.Hooks.OnRunStart
 	}
