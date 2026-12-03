@@ -19,9 +19,9 @@ import (
 	"time"
 )
 
-// Entry is one durable memory record. ID is stable across reads/writes;
-// the store generates one when the caller doesn't supply it (Save with
-// Entry.ID == ""). Content is opaque to harness.
+// Entry is one durable memory record. The store generates an ID when the
+// caller doesn't supply one; updating an entry replaces it with a new ID.
+// Content is opaque to harness.
 type Entry struct {
 	ID        string    `json:"id"`
 	Content   string    `json:"content"`
