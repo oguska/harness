@@ -35,7 +35,8 @@ func (t *MemoryTool) Description() string {
 	return "Save, update, remove, list, or get memory entries — durable facts " +
 		"and preferences that survive across sessions. Use to capture user " +
 		"preferences, project context, or workflow conventions worth " +
-		"remembering."
+		"remembering. An update returns a new id and invalidates the old id; " +
+		"replace the old id with the returned id (the old id is in replaces)."
 }
 
 // Parameters returns the JSON-Schema for the tool input.
@@ -50,7 +51,7 @@ func (t *MemoryTool) Parameters() json.RawMessage {
 			},
 			"id": {
 				"type": "string",
-				"description": "Required for update/remove/get. Optional for save (auto-generated when omitted)."
+				"description": "Required for update/remove/get. Optional for save (auto-generated when omitted). Update invalidates this id and returns a new id and the old id in replaces."
 			},
 			"content": {
 				"type": "string",
@@ -85,11 +86,12 @@ type memoryInput struct {
 // MemoryTool call returns. runtime.Review reads this shape to extract
 // human-readable action summaries.
 type actionResult struct {
-	Success bool   `json:"success"`
-	Message string `json:"message,omitempty"`
-	Error   string `json:"error,omitempty"`
-	Target  string `json:"target,omitempty"`
-	ID      string `json:"id,omitempty"`
+	Success  bool   `json:"success"`
+	Message  string `json:"message,omitempty"`
+	Error    string `json:"error,omitempty"`
+	Target   string `json:"target,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Replaces string `json:"replaces,omitempty"`
 }
 
 func (r actionResult) toToolResult() tool.ToolResult {
@@ -203,7 +205,13 @@ func (t *MemoryTool) executeUpdate(ctx context.Context, in memoryInput) tool.Too
 	if err != nil {
 		return errorResult(err.Error(), in.ID)
 	}
-	return successResult(fmt.Sprintf("updated memory: %s", truncatePreview(updated.Content)), updated.ID)
+	return actionResult{
+		Success:  true,
+		Message:  fmt.Sprintf("updated memory: %s (old id %s is no longer valid)", truncatePreview(updated.Content), in.ID),
+		Target:   "memory",
+		ID:       updated.ID,
+		Replaces: in.ID,
+	}.toToolResult()
 }
 
 // executeList returns the entries as a raw JSON array (not the

@@ -50,13 +50,36 @@ func TestEndToEnd_SaveListUpdateRemoveRoundTrip(t *testing.T) {
 	res, err = tool.Execute(context.Background(), in)
 	require.NoError(t, err)
 	var ar struct {
-		Success bool   `json:"success"`
-		ID      string `json:"id"`
+		Success  bool   `json:"success"`
+		ID       string `json:"id"`
+		Replaces string `json:"replaces"`
+		Message  string `json:"message"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(res.Output), &ar))
 	assert.True(t, ar.Success)
 	newID := ar.ID
 	assert.NotEqual(t, firstID, newID)
+	assert.Equal(t, firstID, ar.Replaces)
+	assert.Contains(t, ar.Message, firstID)
+	assert.Contains(t, ar.Message, "no longer valid")
+
+	in, _ = json.Marshal(map[string]any{"action": "get", "id": firstID})
+	res, err = tool.Execute(context.Background(), in)
+	require.NoError(t, err)
+	var missing struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(res.Output), &missing))
+	assert.False(t, missing.Success)
+	assert.NotEmpty(t, missing.Error)
+
+	in, _ = json.Marshal(map[string]any{"action": "get", "id": newID})
+	res, err = tool.Execute(context.Background(), in)
+	require.NoError(t, err)
+	var updated memory.Entry
+	require.NoError(t, json.Unmarshal([]byte(res.Output), &updated))
+	assert.Equal(t, "first preference (revised)", updated.Content)
 
 	// Old id is gone via the provider adapter (the system-prompt path).
 	provider := store.AsMemoryProvider()
