@@ -294,6 +294,9 @@ func assembleMessages(history []session.SessionEntry) []llm.Message {
 			content := tr.Output
 			if tr.Error != "" {
 				content = tr.Error
+				if tr.Output != "" {
+					content += "\n" + tr.Output
+				}
 			}
 			if content == "" {
 				content = "(no output)"

@@ -170,6 +170,29 @@ func TestAssembleMessagesToolCallAndResult(t *testing.T) {
 	assert.Equal(t, "hi\n", msgs[2].Content)
 }
 
+func TestAssembleMessagesPreservesFailedToolOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, output, err, want string
+	}{
+		{"stdout and error", "test failure details\n", "exit status 1", "exit status 1\ntest failure details\n"},
+		{"error only", "", "exit status 1", "exit status 1"},
+		{"output only", "success\n", "", "success\n"},
+		{"empty", "", "", "(no output)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			history := []session.SessionEntry{
+				session.UserMessageEntry("run command"),
+				session.ToolCallEntry("call", "bash", json.RawMessage(`{"command":"go test"}`)),
+				session.ToolResultEntry("call", tc.output, tc.err, nil),
+			}
+			msgs := assembleMessages(history)
+			require.Len(t, msgs, 3)
+			assert.Equal(t, tc.want, msgs[2].Content)
+			assert.Equal(t, tc.err != "", msgs[2].IsError)
+		})
+	}
+}
+
 func TestAssembleMessagesProvenance(t *testing.T) {
 	history := []session.SessionEntry{
 		session.AssistantMessageEntry("working"),
