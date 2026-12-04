@@ -36,26 +36,35 @@ const (
 	EventRequestUsage
 	// EventToolCallReady carries complete arguments before tool execution.
 	EventToolCallReady
+	// EventAssistantTurn reports a finalized model response after retries.
+	EventAssistantTurn
 )
+
+// AssistantTurn describes one finalized model response. ToolCalls counts
+// accepted calls requested by the model, not necessarily executed tools.
+type AssistantTurn struct {
+	ToolCalls int
+}
 
 // AgentEvent is a single streaming event from the agent.
 type AgentEvent struct {
-	RequestUsage *llm.RequestUsage // one provider attempt, independent of cumulative Usage
+	RequestUsage  *llm.RequestUsage // one provider attempt, independent of cumulative Usage
+	AssistantTurn *AssistantTurn    // present on EventAssistantTurn
 
 	Type EventType
 	// AgentID is the emitter's agent identifier. Empty for top-level
 	// (Parent==nil) runtimes; populated by Runtime.emit when forwarding a
 	// subagent's event up to its parent.
-	AgentID    string
-	Text       string
-	ToolCall   *llm.ToolCall
-	Result     *tool.ToolResult
+	AgentID  string
+	Text     string
+	ToolCall *llm.ToolCall
+	Result   *tool.ToolResult
 	// ToolDuration measures only execution of the tool for EventToolResult.
 	// It is nil when execution did not start, including permission denial.
 	ToolDuration *time.Duration
-	Error      error
-	Compaction *compaction.Result // populated for EventCompaction* events
-	Usage      *llm.Usage         // reported-only cumulative consumption on EventRequestUsage/EventDone; see USAGE.md for unknown attempts and compaction
+	Error        error
+	Compaction   *compaction.Result // populated for EventCompaction* events
+	Usage        *llm.Usage         // reported-only cumulative consumption on EventRequestUsage/EventDone; see USAGE.md for unknown attempts and compaction
 }
 
 // Runtime is the agent think-act loop.
@@ -696,8 +705,10 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 			retriedEmpty := false
 			var terminalReason string
 			var refusalCategory string
+			turnComplete := false
 		streamLoop:
 			for {
+				turnComplete = false
 				toolIDs := make(map[string]bool)
 				for event := range streamSource {
 					switch event.Type {
@@ -755,6 +766,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 						}()
 
 					case llm.EventDone:
+						turnComplete = true
 						terminalReason = event.StopReason
 						refused = event.StopReason == llm.StopReasonRefusal
 						refusalCategory = event.StopCategory
@@ -770,6 +782,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 						}
 
 					case llm.EventError:
+						turnComplete = false
 						// Once tools have started, replaying the provider call can
 						// repeat external effects. Stop owned work and reconcile
 						// its results below before returning the original cause.
@@ -898,6 +911,9 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 					continue streamLoop
 				}
 				break streamLoop
+			}
+			if turnComplete && ctx.Err() == nil {
+				r.emit(AgentEvent{Type: EventAssistantTurn, AssistantTurn: &AssistantTurn{ToolCalls: len(toolCalls)}})
 			}
 			tr.Mark("llm.stream_end", "turn", turn,
 				"total_ms", time.Since(llmStart).Milliseconds(),

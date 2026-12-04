@@ -174,8 +174,10 @@ func (r *Runtime) RunTurn(ctx context.Context, userMsg string, images []llm.Imag
 	var thinkingBlocks []session.ThinkingBlockData
 	retriedRefusal := false
 	var terminalReason string
+	turnComplete := false
 streamLoop:
 	for {
+		turnComplete = false
 		toolIDs := make(map[string]bool)
 		var refused bool
 		var refusalCategory string
@@ -210,6 +212,7 @@ streamLoop:
 					toolCalls = append(toolCalls, *event.ToolCall)
 				}
 			case llm.EventDone:
+				turnComplete = true
 				terminalReason = event.StopReason
 				refused = event.StopReason == llm.StopReasonRefusal
 				refusalCategory = event.StopCategory
@@ -249,6 +252,9 @@ streamLoop:
 			emit(AgentEvent{Type: EventTextDelta, Text: note})
 		}
 		break streamLoop
+	}
+	if turnComplete {
+		emit(AgentEvent{Type: EventAssistantTurn, AssistantTurn: &AssistantTurn{ToolCalls: len(toolCalls)}})
 	}
 
 	if textContent.Len() > 0 || len(thinkingBlocks) > 0 {
