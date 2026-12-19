@@ -12,6 +12,7 @@ import (
 
 	openai "github.com/sashabaranov/go-openai"
 	"github.com/sausheong/harness/llm"
+	"github.com/sausheong/harness/llm/harmony"
 )
 
 // pdfAttachmentPlaceholder replaces a PDF attachment (llm.ImageContent with
@@ -294,6 +295,13 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 		// Track tool calls being built up across deltas
 		toolCalls := make(map[int]*pendingTC)
 
+		// Harmony-style models (gpt-oss, Muse) emit their tool-call framing
+		// as content alongside structured tool calls. Strip it at the source
+		// so it never enters the transcript and gets replayed to the model
+		// (which reinforces the emission). Holds partial headers until they
+		// resolve; preserves framing quoted inside code spans.
+		var framing harmony.Filter
+
 		var lastUsage *llm.Usage
 		var finishReason string
 
@@ -329,9 +337,11 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 
 				// Text content
 				if delta.Content != "" {
-					events <- llm.ChatEvent{
-						Type: llm.EventTextDelta,
-						Text: delta.Content,
+					if text := framing.Write(delta.Content); text != "" {
+						events <- llm.ChatEvent{
+							Type: llm.EventTextDelta,
+							Text: text,
+						}
 					}
 				}
 
@@ -370,12 +380,21 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, req llm.ChatRequest) (<
 					finishReason = string(choice.FinishReason)
 				}
 				if choice.FinishReason == openai.FinishReasonToolCalls || choice.FinishReason == openai.FinishReasonStop {
+					if tail := framing.Flush(); tail != "" {
+						events <- llm.ChatEvent{Type: llm.EventTextDelta, Text: tail}
+					}
 					emitToolCalls(events, toolCalls)
 					clear(toolCalls)
 				}
 			}
 		}
 
+		// A server may close the stream without ever sending a finish
+		// reason; release any header still held as possibly-partial so no
+		// legitimate prose is stranded.
+		if tail := framing.Flush(); tail != "" {
+			events <- llm.ChatEvent{Type: llm.EventTextDelta, Text: tail}
+		}
 		events <- llm.ChatEvent{Type: llm.EventDone, Usage: lastUsage, StopReason: finishReason}
 	}()
 
