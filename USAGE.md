@@ -4,7 +4,9 @@
 cache-creation counters are subsets used for pricing and analysis. Do not add
 them to InputTokens when calculating context occupancy or total input. The
 Anthropic adapter normalizes its separate wire counters to this contract;
-OpenAI-style prompt-token totals already include all input.
+OpenAI-style prompt-token totals already include all input, and OpenAI-compatible
+providers surface `prompt_tokens_details.cached_tokens` as `CacheReadInputTokens`
+(v0.6.5+).
 
 This changes Anthropic InputTokens from its old uncached-only value. Consumers
 upgrading from v0.3.9 must remove their extra addition of cache counters. For

@@ -5,7 +5,8 @@ streaming agent loop, tool registry, session storage, compaction, and
 token budgeting needed to run a multi-provider agent in production. BYO
 concrete tools, BYO provider clients, BYO memory/knowledge-graph plugins.
 
-> **Status: v0.6.3.** Latest tagged release. The `runtime` API
+> **Status: v0.6.10.** Latest tagged release. This repository is the
+> Oguska fork of `github.com/sausheong/harness`. The `runtime` API
 > surface may still shift in the v0.x line — pin your version.
 
 ## Why Harness
@@ -25,6 +26,68 @@ It is **not** a CLI, a UI, a hosted runtime, or a framework with
 opinions about how your agents should be deployed. There is no
 `harness` binary. You import packages, compose a `Runtime`, and call
 `rt.Run(ctx, msg, nil)`.
+
+## Unreleased since v0.6.10
+
+- **Harmony tool-call framing stripped at the provider boundary.**
+  Harmony-style models (gpt-oss lineage and similar) emit their
+  tool-call framing — `<|eom|><|start|>assistant to=NAME<|message|>`,
+  sometimes with degenerate spacing — as ordinary assistant text
+  alongside the structured tool call, and OpenAI-compatible endpoints
+  forward it verbatim, so it lands in transcripts and is replayed to
+  the model. The new `llm/harmony` package provides a stateful
+  streaming filter (plus a one-shot `Strip`) that removes complete,
+  repeated and degenerate framing outside inline-code and fenced
+  spans, holds partial headers until a later chunk resolves them, and
+  flushes the remainder at finish/DONE. The OpenAI provider runs a
+  fresh filter per `ChatStream`, so downstream consumers — including
+  durable sessions — see clean assistant text.
+
+## What's in v0.6.10 and v0.6.9
+
+Fork patch releases on top of v0.6.8:
+
+- **Finalized assistant turns (v0.6.10).** `EventAssistantTurn` fires
+  once per finalized model response — after retries, excluding
+  discarded retries and incomplete streams — and
+  `AssistantTurn.ToolCalls` counts the tool calls the model requested
+  (not necessarily executed).
+- **Failed tool output retained (v0.6.9).** Context reassembly keeps a
+  failed tool result's captured output alongside its error instead of
+  discarding the output.
+
+## What's in v0.6.6 – v0.6.8
+
+Fork feature releases:
+
+- **Session provenance on assembled messages (v0.6.6).** `llm.Message`
+  carries `SourceEntryIDs` — the session entries each message was
+  assembled from — and `Synthetic` marks tool results inserted for
+  interrupted calls.
+- **Tool execution duration (v0.6.7).** `EventToolResult.ToolDuration`
+  times the tool's own execution. It is nil when execution never
+  started, e.g. on a permission denial.
+- **Bounded completion review (v0.6.8).** `LoopConfig.CompletionReview`
+  receives the accepted final text and may return one continuation
+  instruction. It is called at most once per run, only when another
+  turn is available.
+- **Memory update exposes the replaced ID.** A `memory` update result
+  returns the new entry `id` plus `replaces` — the superseded id, now
+  no longer valid.
+
+## What's in v0.6.4 and v0.6.5
+
+- **Anthropic gateway flexibility (v0.6.4).**
+  `NewAnthropicProviderWithOptions` builds a provider from Anthropic
+  SDK request options for gateways the plain constructor can't
+  express — e.g. bearer-token auth instead of `X-Api-Key`, or dropping
+  the `anthropic-version` header. Sonnet 5.5 rejects thinking
+  `{type:"disabled"}`; with reasoning off it now receives
+  `{type:"between_tools"}`.
+- **OpenAI cache-read accounting (v0.6.5).** The OpenAI-compatible
+  provider surfaces `prompt_tokens_details.cached_tokens` as
+  `llm.Usage.CacheReadInputTokens`, so cache hit-rates are visible on
+  OpenAI-style providers too (see [`USAGE.md`](./USAGE.md)).
 
 ## What's in v0.6.3
 
@@ -217,6 +280,7 @@ github.com/sausheong/harness/
 ├── budget/             # Token, cost, run and deadline budgets
 ├── execution/          # Explicit host/container execution backends
 ├── llm/                # LLMProvider interface, Message/ToolDef/ChatRequest types
+│   └── harmony/        # Streaming filter that strips Harmony tool-call framing
 ├── process/            # Managed subprocesses and bounded output capture
 ├── session/            # Append-only session DAG (Session, SessionEntry, Store)
 ├── tokens/             # char/4 estimator + Calibrator + CalibratorStore
@@ -332,7 +396,7 @@ trail.
 
 ## Configuration
 
-Three environment variables tune the runtime when you don't override
+Four environment variables tune the runtime when you don't override
 them via `LoopConfig`:
 
 | Variable | Default | What it controls |
@@ -340,6 +404,7 @@ them via `LoopConfig`:
 | `HARNESS_MAX_TOOL_CONCURRENCY` | `10` | Max parallel tool calls within a concurrency-safe batch |
 | `HARNESS_MAX_AGENT_DEPTH` | `3` | Max subagent recursion depth (a child at depth N can spawn at N+1) |
 | `HARNESS_STREAMING_TOOLS` | unset (off) | When `"1"`, concurrency-safe tools start executing while the model is still streaming text — latency win for I/O-bound tools |
+| `HARNESS_MAX_TOOL_RESULT_LEN` | `4000` | Cap on the in-context length (chars) of any single tool result; longer results are truncated at a newline boundary, the remainder spilled to disk or dropped |
 
 `LoopConfig` field values win over env vars when set. Set the field
 to its zero value (or omit it) to fall back to env, then to defaults.
@@ -395,7 +460,11 @@ Deliberately not in scope:
   `EventToolCallStart`, `EventToolCallReady`, `EventToolResult`,
   `EventDone`, and friends through a `<-chan AgentEvent`.
   Use `EventToolCallReady` for complete arguments; the start event may arrive
-  before arguments are available. There is no buffered "give me the
+  before arguments are available. `EventToolResult` carries
+  `ToolDuration` when execution actually started (nil when it didn't,
+  e.g. a permission denial), and `EventAssistantTurn` fires once per
+  finalized model response — after retries, excluding discarded
+  retries and incomplete streams. There is no buffered "give me the
   whole response" path — even the non-streaming fallback re-emits
   through the same channel.
 - **Prompt-cache discipline.** Tool definitions are sorted, system
@@ -446,6 +515,9 @@ Deliberately not in scope:
   OpenRouter, and local cost none of that ~300 LOC each, since all three
   are thin constructors over the existing OpenAI-compatible path. Adding
   a genuinely new wire format is implementing `llm.Provider` (~300 LOC).
+  The OpenAI-compatible path also strips Harmony-style tool-call
+  framing (`llm/harmony`) from assistant text at the boundary, so
+  transcripts and durable sessions stay clean.
 
 See [`developer.md`](./developer.md) for a step-by-step guide to
 building agents on top of Harness, including diagrams of the
@@ -508,12 +580,20 @@ tests. See [`scripts/QUALIFICATION.md`](./scripts/QUALIFICATION.md).
 
 ## Status
 
-`v0.6.3` is the latest tagged release. The v0.x line follows Go
+`v0.6.10` is the latest tagged release. The v0.x line follows Go
 module semver: minor bumps may break API, patch bumps are bug-fix
 only. Pin your dependency:
 
 ```bash
-go get github.com/sausheong/harness@v0.6.3
+go get github.com/sausheong/harness@v0.6.10
+```
+
+To consume the Oguska fork instead of upstream, resolve the same
+module path through a replace directive (with `GOPRIVATE=git.oguska.com`,
+since the LAN host is not served by the public proxy or sumdb):
+
+```
+replace github.com/sausheong/harness v0.6.10 => git.oguska.com/oguska/harness v0.6.10
 ```
 
 Likely sources of v0.x churn before a v1.0.0:
@@ -526,8 +606,10 @@ Likely sources of v0.x churn before a v1.0.0:
 - The `tools/mcp` package's `ServerConfig` may grow new fields for
   the MCP-spec OAuth handshake.
 
-See [GitHub releases](https://github.com/sausheong/harness/releases)
-for the changelog of each tagged version.
+See [the fork's releases](https://git.oguska.com/oguska/harness/releases)
+for fork tags (v0.6.5+) and
+[GitHub releases](https://github.com/sausheong/harness/releases) for
+upstream tags (≤ v0.6.4).
 
 ## License
 
