@@ -52,8 +52,9 @@ required pieces are inside `inputs`; everything in `deps` is optional;
                      │ events, _ := rt.Run(ctx, userMsg, images)
                      ▼
             <-chan runtime.AgentEvent
-        (EventTextDelta, EventToolCallStart,
-         EventToolResult, EventDone, EventError, EventAborted)
+        (EventTextDelta, EventToolCallStart, EventToolCallReady,
+         EventToolResult, EventAssistantTurn, EventRequestUsage,
+         EventDone, EventError, EventAborted)
 ```
 
 The four mandatory pieces:
@@ -464,12 +465,17 @@ for ev := range events {
         fmt.Print(ev.Text)
     case runtime.EventToolCallStart:    // model decided to call a tool
         fmt.Printf("\n  [%s] ", ev.ToolCall.Name)
+    case runtime.EventToolCallReady:    // complete arguments, pre-execution
+        // preview ev.ToolCall.Input before the tool runs
     case runtime.EventToolResult:       // tool returned
+        // ev.ToolDuration times execution; nil when it never started
         if ev.Result != nil && ev.Result.Error != "" {
             fmt.Printf("✗ %s", ev.Result.Error)
         } else {
             fmt.Print("✓")
         }
+    case runtime.EventAssistantTurn:    // finalized model response (post-retry)
+        log.Printf("turn finalized: %d tool call(s)", ev.AssistantTurn.ToolCalls)
     case runtime.EventDone:             // turn complete
         if ev.Usage != nil {
             log.Printf("[%d in / %d out tokens]", ev.Usage.InputTokens, ev.Usage.OutputTokens)
@@ -497,6 +503,8 @@ type LoopConfig struct {
     MaxToolConcurrency int            // 0 → env HARNESS_MAX_TOOL_CONCURRENCY → 10
     MaxAgentDepth      int            // 0 → env HARNESS_MAX_AGENT_DEPTH      → 3
     StreamingTools     bool           // false → env HARNESS_STREAMING_TOOLS=="1" → off
+    MaxToolResultLen   int            // 0 → env HARNESS_MAX_TOOL_RESULT_LEN  → 4000
+    CompletionReview   func(context.Context, string) string // optional bounded continuation
     Hooks              LifecycleHooks // zero value = all hooks disabled
 }
 ```
@@ -514,6 +522,15 @@ type LoopConfig struct {
   executing as soon as the model finishes emitting their call, *while*
   the model is still streaming text. Latency win for I/O-bound tools;
   harmless to keep off until you measure that you need it.
+* **`MaxToolResultLen`** — Caps the in-context length (characters) of
+  any single tool result. Longer results are truncated at a newline
+  boundary; the remainder is spilled to disk (when a spill store is
+  configured) or dropped. Common pick for engineering-style agents
+  reading source files is 16000–25000.
+* **`CompletionReview`** — Called at most once per run, at a safe turn
+  boundary, with the model's accepted final text. Return a
+  continuation instruction to force one more turn, or `""` to accept
+  the answer. Only invoked when another turn remains under `MaxTurns`.
 * **`Hooks`** — Lifecycle callbacks fired on key events
   (user prompt submitted, tool about to run, tool result, run
   finished). Use these for audit logging, dynamic gating, prompt
