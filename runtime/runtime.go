@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -69,6 +70,9 @@ type AgentEvent struct {
 
 // Runtime is the agent think-act loop.
 type Runtime struct {
+	// RecordMetadata is an opt-in, concurrency-safe allowlist and redaction
+	// policy. Return a JSON object of at most 4096 bytes, or nil to omit.
+	RecordMetadata func(name string, metadata map[string]any) json.RawMessage
 	// Route identifies the client in LLM for admission; update atomically with it.
 	Route llm.CallRoute
 
@@ -683,7 +687,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 				}
 				if err != nil {
 					stopReason = "error"
-					r.emit(AgentEvent{Type: EventError, Error: fmt.Errorf("llm error: %w", err)})
+					r.emit(AgentEvent{Type: EventError, Error: providerFailure(fmt.Errorf("llm error: %w", err))})
 					return
 				}
 			}
@@ -741,7 +745,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 						}
 						tc := *event.ToolCall
 						if err := acceptToolCallID(toolIDs, tc.ID); err != nil {
-							cancelRun(err)
+							cancelRun(providerFailure(err))
 							// Join usage settlement before the runtime event channel closes.
 							for range streamSource {
 							}
@@ -783,6 +787,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 
 					case llm.EventError:
 						turnComplete = false
+						event.Error = providerFailure(event.Error)
 						// Once tools have started, replaying the provider call can
 						// repeat external effects. Stop owned work and reconcile
 						// its results below before returning the original cause.
@@ -821,7 +826,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 								nsStream, retryErr := r.observeChat(ctx, req, llm.CallRetry, ns.ChatNonStreaming)
 								if retryErr != nil {
 									stopReason = "error"
-									r.emit(AgentEvent{Type: EventError, Error: retryErr})
+									r.emit(AgentEvent{Type: EventError, Error: providerFailure(retryErr)})
 									return
 								}
 								retriedNonStreaming = true
@@ -877,7 +882,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 						retryStream, retryErr := r.observeChat(ctx, req, llm.CallRetry, r.LLM.ChatStream)
 						if retryErr != nil {
 							stopReason = "error"
-							r.emit(AgentEvent{Type: EventError, Error: retryErr})
+							r.emit(AgentEvent{Type: EventError, Error: providerFailure(retryErr)})
 							return
 						}
 						streamSource = retryStream
@@ -904,7 +909,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 					retryStream, retryErr := r.observeChat(ctx, req, llm.CallRetry, r.LLM.ChatStream)
 					if retryErr != nil {
 						stopReason = "error"
-						r.emit(AgentEvent{Type: EventError, Error: retryErr})
+						r.emit(AgentEvent{Type: EventError, Error: providerFailure(retryErr)})
 						return
 					}
 					streamSource = retryStream
@@ -951,13 +956,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 				return
 			}
 			if len(toolCalls) == 0 {
-				var responseErr error
-				if terminalReason == "length" || terminalReason == "max_tokens" {
-					responseErr = fmt.Errorf("model reached its output limit (%d tokens) before finishing; increase max_output or use a model with a larger output allowance", req.MaxTokens)
-				} else if strings.TrimSpace(textContent.String()) == "" {
-					responseErr = errors.New("model returned no answer; try again or choose another model")
-				}
-				if responseErr != nil {
+				if responseErr := responseFailure(terminalReason, strings.TrimSpace(textContent.String()) == "", req.MaxTokens); responseErr != nil {
 					drainKickoffs(kickoffs)
 					stopReason = "error"
 					r.emit(AgentEvent{Type: EventError, Error: responseErr})
@@ -1053,7 +1052,7 @@ func (r *Runtime) Run(ctx context.Context, userMsg string, images []llm.ImageCon
 		// the EventError below records "agent exceeded maximum turns".
 		r.emit(AgentEvent{
 			Type:  EventError,
-			Error: fmt.Errorf("agent exceeded maximum turns (%d)", maxTurns),
+			Error: &outcomeError{TurnLimit, fmt.Errorf("agent exceeded maximum turns (%d)", maxTurns)},
 		})
 	}()
 
@@ -1183,15 +1182,15 @@ func (r *Runtime) dispatchTool(
 	elapsed := time.Since(start)
 	duration = &elapsed
 	if err != nil {
-		result = tool.ToolResult{Error: err.Error()}
+		result = tool.ToolResult{Error: err.Error(), Cause: &outcomeError{ToolFailure, err}}
 	}
 
 	if ctx.Err() != nil {
 		return r.appendAbortedResult(ctx, tc.ID, kgThread), true, duration
 	}
 
-	imgData := convertToolResultImages(result.Images)
-	r.Session.AppendContext(ctx, session.ToolResultWithArtifactsEntry(tc.ID, result.Output, result.Error, imgData, resultArtifacts(result)))
+	r.selectMetadata(tc.Name, &result)
+	r.Session.AppendContext(ctx, recordedResult(tc.ID, result))
 	if kgThread != nil {
 		content := result.Output
 		if result.Error != "" {
@@ -1251,11 +1250,12 @@ func (r *Runtime) executeToolKickoff(ctx context.Context, tc llm.ToolCall) (resu
 	elapsed := time.Since(start)
 	duration = &elapsed
 	if err != nil {
-		result = tool.ToolResult{Error: err.Error()}
+		result = tool.ToolResult{Error: err.Error(), Cause: &outcomeError{ToolFailure, err}}
 	}
 	if ctx.Err() != nil {
 		return tool.ToolResult{Error: toolAbortReason(ctx)}, true, duration
 	}
+	r.selectMetadata(tc.Name, &result)
 	if result.Error == "" && isFileTool(tc.Name) {
 		r.recordFileTouch(extractPathFromInput(tc.Input))
 	}

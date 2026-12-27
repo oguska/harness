@@ -164,6 +164,7 @@ func (r *Runtime) RunTurn(ctx context.Context, userMsg string, images []llm.Imag
 			stream, err = r.observeChat(ctx, req, llm.CallRetry, r.LLM.ChatStream)
 		}
 		if err != nil {
+			err = providerFailure(err)
 			emit(AgentEvent{Type: EventError, Error: fmt.Errorf("llm error: %w", err)})
 			return r.turnSlice(startLen, true, "error", nil, err), nil
 		}
@@ -201,6 +202,7 @@ streamLoop:
 			case llm.EventToolCallDone:
 				if event.ToolCall != nil {
 					if err := acceptToolCallID(toolIDs, event.ToolCall.ID); err != nil {
+						err = providerFailure(err)
 						cancelTurn()
 						for range stream {
 						}
@@ -217,6 +219,7 @@ streamLoop:
 				refused = event.StopReason == llm.StopReasonRefusal
 				refusalCategory = event.StopCategory
 			case llm.EventError:
+				event.Error = providerFailure(event.Error)
 				emit(AgentEvent{Type: EventError, Error: event.Error})
 				return r.turnSlice(startLen, true, "error", ledger.Total(), event.Error), nil
 			}
@@ -235,6 +238,7 @@ streamLoop:
 				req.Model = r.FallbackModel
 				retryStream, retryErr := r.observeChat(ctx, req, llm.CallRetry, r.LLM.ChatStream)
 				if retryErr != nil {
+					retryErr = providerFailure(retryErr)
 					emit(AgentEvent{Type: EventError, Error: retryErr})
 					return r.turnSlice(startLen, true, "error", ledger.Total(), retryErr), nil
 				}
@@ -266,13 +270,7 @@ streamLoop:
 	}
 
 	if len(toolCalls) == 0 {
-		var responseErr error
-		if terminalReason == "length" || terminalReason == "max_tokens" {
-			responseErr = fmt.Errorf("model reached its output limit (%d tokens) before finishing; increase max_output or use a model with a larger output allowance", req.MaxTokens)
-		} else if strings.TrimSpace(textContent.String()) == "" {
-			responseErr = fmt.Errorf("model returned no answer; try again or choose another model")
-		}
-		if responseErr != nil {
+		if responseErr := responseFailure(terminalReason, strings.TrimSpace(textContent.String()) == "", req.MaxTokens); responseErr != nil {
 			emit(AgentEvent{Type: EventError, Error: responseErr})
 			return r.turnSlice(startLen, true, "error", ledger.Total(), responseErr), nil
 		}

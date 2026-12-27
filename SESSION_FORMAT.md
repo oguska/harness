@@ -68,6 +68,19 @@ This extension is part of the unpublished session format candidate. The older
 5cc93a3 development snapshot does not implement annotation control semantics and
 must not be used to load files created by this candidate.
 
+## Tool metadata and outcomes
+
+A `tool_result` may include `metadata`, a host-selected JSON object of at
+most 4096 bytes. The default is absent, including for legacy records and
+cancelled tools. `Runtime.RecordMetadata` must explicitly select and redact
+safe values; the live `ToolResult.Recorded` carries this same projection.
+Raw `ToolResult.Metadata` remains transient. Metadata is not model input.
+
+Use `AgentEvent.Outcome()` for success, cancellation and classified errors,
+or `runtime.OutcomeOf(err)` for wrapped failures. A tool failure reports an
+individual operation, not termination of the run. Executor causes remain
+available on the live result, not the saved record.
+
 ## Attachment references (unpublished development format)
 
 New persistent message/tool-result images store `attachment: {sha256, size}`
