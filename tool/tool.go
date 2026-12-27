@@ -175,6 +175,10 @@ type Tool interface {
 
 // ToolResult holds the output of a tool execution.
 type ToolResult struct {
+	// Recorded is the runtime-selected, bounded JSON object for durable replay.
+	// Cause preserves executor errors for live consumers only.
+	Recorded json.RawMessage    `json:"-"`
+	Cause    error              `json:"-"`
 	Output   string             `json:"output"`
 	Error    string             `json:"error,omitempty"`
 	Metadata map[string]any     `json:"metadata,omitempty"`

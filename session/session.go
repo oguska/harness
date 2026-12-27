@@ -68,6 +68,7 @@ type ToolCallData struct {
 
 // ToolResultData holds the result of a tool call.
 type ToolResultData struct {
+	Metadata   json.RawMessage                 `json:"metadata,omitempty"`
 	Artifacts  map[string]process.ArtifactInfo `json:"artifacts,omitempty"`
 	ToolCallID string                          `json:"tool_call_id"`
 	Output     string                          `json:"output"`
@@ -474,14 +475,19 @@ func ToolResultEntry(toolCallID, output, errMsg string, images []ImageData) Sess
 
 // ToolResultWithArtifactsEntry records immutable captured-output references.
 func ToolResultWithArtifactsEntry(toolCallID, output, errMsg string, images []ImageData, artifacts map[string]process.ArtifactInfo) SessionEntry {
-	data, _ := json.Marshal(ToolResultData{
+	return ToolResultData{
 		Artifacts:  artifacts,
 		ToolCallID: toolCallID,
 		Output:     output,
 		Error:      errMsg,
 		IsError:    errMsg != "",
 		Images:     images,
-	})
+	}.Entry()
+}
+
+// Entry encodes a completed result, including an optional host-selected record.
+func (d ToolResultData) Entry() SessionEntry {
+	data, _ := json.Marshal(d)
 	return SessionEntry{
 		Type: EntryTypeToolResult,
 		Data: data,

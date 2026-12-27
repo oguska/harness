@@ -62,7 +62,7 @@ func drainKickoffs(kickoffs map[string]chan kickoffResult) {
 func (r *Runtime) persistKickoff(ctx context.Context, kp kickoffResult, thread *[]Message) error {
 	persistCtx := context.WithoutCancel(ctx)
 	callErr := r.Session.AppendContext(persistCtx, session.ToolCallEntry(kp.tc.ID, kp.tc.Name, kp.tc.Input))
-	entry := session.ToolResultWithArtifactsEntry(kp.tc.ID, kp.result.Output, kp.result.Error, convertToolResultImages(kp.result.Images), resultArtifacts(kp.result))
+	entry := recordedResult(kp.tc.ID, kp.result)
 	content := kp.result.Output
 	if kp.result.Error != "" {
 		content = "[error] " + kp.result.Error
