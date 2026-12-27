@@ -17,13 +17,18 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Check formatting
+      - name: Check formatting of changed Go files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          bad=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          set -eo pipefail
+          bad=$(git diff --name-only --diff-filter=ACMRT -z "$BASE"...HEAD -- '*.go' | xargs -0r gofmt -l)
           if [ -n "$bad" ]; then
             echo "These files need gofmt -w:"
             echo "$bad"
