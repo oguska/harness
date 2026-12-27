@@ -1,0 +1,39 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check formatting
+        run: |
+          bad=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          if [ -n "$bad" ]; then
+            echo "These files need gofmt -w:"
+            echo "$bad"
+            exit 1
+          fi
+      - name: Build and vet
+        run: |
+          go build ./...
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go build ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+      - name: Race tests
+        run: go test -race ./...
