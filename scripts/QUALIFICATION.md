@@ -1,21 +1,10 @@
-# Native qualification fixtures
+# Optional container fixtures
 
-Qualification requires a working local Docker daemon with a Unix socket and
-permission for the runner user to use it. The workflow prepares fixtures before
-running tests and fails if the daemon is unavailable. Skipped container tests
-are never accepted. Linux uses the installed Docker service. Hosted macOS uses
-macos-15-intel with Colima, following Colima's own integration runner choice:
-https://github.com/abiosoft/colima/blob/main/.github/workflows/macos-integration.yml
-The workflow starts an ephemeral daemon on that hosted runner; it does not
-register or expose a developer's machine as a self-hosted runner. macOS test
-temporary directories live under the runner home, which Colima shares with its
-VM; the system /private/var/folders temporary path is not shared by default.
-
-The workflow pulls the named fixture base versions, resolves platform-specific
-immutable image IDs and records them in evidence/fixtures.json before tests.
-These IDs freeze one run; tags are not cross-run immutable references. To reproduce
-an earlier run, load its recorded image IDs and invoke the helper directly with
-those IDs instead of resolving current tags.
+Gitea CI runs native Linux checks without provisioning containers. To run
+container integration tests locally, use a local Docker daemon with a Unix
+socket. Pull `alpine:3.22` and `debian:bookworm-slim`, resolve their image IDs
+with `docker image inspect`, and pass them to `prepare_container_fixtures.py`
+as `--image` and `--bash-image` respectively.
 
 prepare_container_fixtures.py accepts only loaded immutable IDs, checks Linux and
 matching image architectures, then creates a minimal implicit-volume negative
